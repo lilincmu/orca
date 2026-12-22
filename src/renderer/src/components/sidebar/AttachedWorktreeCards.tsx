@@ -34,7 +34,7 @@ import { useWorktreeActivityStatuses } from './workspace-card/activity/use-workt
 import { lineageChildRef } from '../../../../shared/sidebar-list/sections/row-builders'
 import { appStoreActions } from '@/store/actions'
 
-const COMPACT_LINES = { compactLine: true }
+const COMPACT_LINES = { compactLine: true, v2: true }
 const CHILDREN_INLINE_STYLE = getLineageChildrenInlineStyle(LINEAGE_CHILDREN_INLINE_OFFSET)
 
 /** Worktree cards attached to a folder workspace, each with its own child worktrees folded beneath it. */
@@ -215,6 +215,7 @@ export function AttachedWorktreeCards({
                     lineageChildCount={row.lineageChildCount}
                     lineageChildRefs={row.lineageChildRefs}
                     lineageCollapsed={row.lineageCollapsed}
+                    lineageDescendantIdentities={row.lineageDescendantIdentities}
                     onLineageToggle={
                       row.lineageChildCount > 0 && row.lineageGroupKey
                         ? lineageToggle(row.lineageGroupKey)
@@ -353,14 +354,15 @@ function buildBotLineFamilies(
               lineageChildRef(child, repoById.get(child.repoId))
             ),
             lineageGroupKey,
-            lineageCollapsed
+            lineageCollapsed,
+            lineageDescendantIdentities: summaryChildren.map(getWorktreeHostIdentity)
           })
         }
       }
     )
     return {
       rows,
-      projection: buildLineageRowProjection(rows, 'none', false, false, COMPACT_LINES)
+      projection: buildLineageRowProjection(rows, 'none', true, false, COMPACT_LINES)
     }
   })
 }
