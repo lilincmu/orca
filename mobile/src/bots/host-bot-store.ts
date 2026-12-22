@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../src/shared/execution-host/execution-host'
-import { useSyncExternalStore } from 'react'
+import { useCallback, useRef, useSyncExternalStore } from 'react'
 import {
   createSameHostBotIndexCache,
   type SameHostBotIndex
@@ -36,8 +36,10 @@ const entries = new Map<string, HostBotsEntry>()
 // The listing key each published bot object came from, so its upload reads only from that host.
 const botHostKeys = new WeakMap<object, string>()
 const indexForBots = createSameHostBotIndexCache<PhoneBot>()
+const byIdForBots = new WeakMap<readonly PhoneBot[], ReadonlyMap<string, PhoneBot>>()
 const listeners = new Set<() => void>()
 const botsListeners = new Set<(changedKey?: string) => void>()
+const statusListeners = new Set<(changedKey?: string) => void>()
 
 function notify(): void {
   listeners.forEach((listener) => listener())
@@ -188,6 +190,7 @@ export function publishHostBotStatuses(
   }
   entries.set(key, { ...entry, statusByBotId })
   notify()
+  statusListeners.forEach((listener) => listener(key))
 }
 
 /** Takes the list's read of each bot's others' work, so its panel counts as its row does. */
@@ -217,6 +220,65 @@ export function hostKeyOfBot(bot: object): string | undefined {
 export function readHostBotIndex(key: string): HostBotIndex | null {
   const bots = entries.get(key)?.bots
   return bots ? indexForBots(bots) : null
+}
+
+function readHostBotById(key: string, botId: string): PhoneBot | null {
+  const bots = entries.get(key)?.bots
+  if (!bots) {
+    return null
+  }
+  let map = byIdForBots.get(bots)
+  if (!map) {
+    map = new Map(bots.map((bot) => [bot.id, bot]))
+    byIdForBots.set(bots, map)
+  }
+  return map.get(botId) ?? null
+}
+
+function subscribeKeyed(
+  set: Set<(changedKey?: string) => void>,
+  hostKey: string | null,
+  onStoreChange: () => void
+): () => void {
+  if (hostKey === null) {
+    return subscribeToNothing()
+  }
+  const listener = (changedKey?: string) => {
+    if (changedKey === undefined || changedKey === hostKey) {
+      onStoreChange()
+    }
+  }
+  set.add(listener)
+  return () => void set.delete(listener)
+}
+
+/** One bot on a single host, skipping status/othersWork ticks and keeping the cached snapshot while `same` holds. */
+export function useHostBotOnHost(
+  hostKey: string | null,
+  botId: string,
+  same: (a: PhoneBot, b: PhoneBot) => boolean = Object.is
+): PhoneBot | null {
+  const cached = useRef<PhoneBot | null>(null)
+  const subscribeBot = useCallback(
+    (onStoreChange: () => void) => subscribeKeyed(botsListeners, hostKey, onStoreChange),
+    [hostKey]
+  )
+  const read = useCallback(() => {
+    const next = hostKey === null ? null : readHostBotById(hostKey, botId)
+    const prev = cached.current
+    if (
+      prev !== next &&
+      (!prev ||
+        !next ||
+        prev.id !== next.id ||
+        hostKeyOfBot(prev) !== hostKeyOfBot(next) ||
+        !same(prev, next))
+    ) {
+      cached.current = next
+    }
+    return cached.current
+  }, [hostKey, botId, same])
+  return useSyncExternalStore(subscribeBot, read, () => null)
 }
 
 export function useHostBotsEntry(key: string | null): HostBotsEntry | null {
@@ -266,21 +328,15 @@ export function useHostBotsListing(botId: string): readonly PhoneBot[] {
   )
 }
 
-function statusOf(botId: string): BotRowStatus | null {
-  for (const entry of entries.values()) {
-    const status = entry.statusByBotId.get(botId)
-    if (status) {
-      return status
-    }
-  }
-  return null
-}
-
-/** A bot's rolled-up row status from whichever host listed it; null until a list has drawn it. */
-export function useHostBotStatus(botId: string): BotRowStatus | null {
+/** A bot's rolled-up row status from its host; null until a list has drawn it. */
+export function useHostBotStatus(hostKey: string | null, botId: string): BotRowStatus | null {
+  const subscribeStatus = useCallback(
+    (onStoreChange: () => void) => subscribeKeyed(statusListeners, hostKey, onStoreChange),
+    [hostKey]
+  )
   return useSyncExternalStore(
-    subscribe,
-    () => statusOf(botId),
+    subscribeStatus,
+    () => (hostKey === null ? null : (entries.get(hostKey)?.statusByBotId.get(botId) ?? null)),
     () => null
   )
 }
